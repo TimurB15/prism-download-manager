@@ -724,10 +724,15 @@ async fn mirrors_are_validated_and_used() {
     // next request. Small requests make every worker pick a source many times; with whole
     // segments a late validation (busy machine) would leave the mirror unused.
     req.max_request_size = Some(512 * 1024);
+    // A mirror on the primary's server adds no speed and is skipped, so the mirrors use another
+    // name for the test machine ("localhost" vs the primary's "127.0.0.1"). The wrong-size one
+    // comes first: rejected, it doesn't claim the host, and the good one still joins.
+    let other_host = |path: String| Url::parse(&srv.url(&path).replacen("127.0.0.1", "localhost", 1)).unwrap();
     req.mirrors = vec![
-        Url::parse(&srv.url(&format!("/file/mirror.bin?{q}"))).unwrap(),
-        Url::parse(&srv.url(&format!("/file/wrong.bin?size={}&seed=21", size / 2))).unwrap(),
+        other_host(format!("/file/wrong.bin?size={}&seed=21", size / 2)),
+        other_host(format!("/file/mirror.bin?{q}")),
     ];
+    assert_ne!(req.mirrors[1].host_str(), req.url.host_str(), "mirror must use another host name");
     let done = wait(&engine().start(req, None, vec![]), 60).await.unwrap();
     assert_eq!(done.path.file_name().unwrap(), "primary.bin");
     assert_eq!(sha256_file(&done.path), expected_sha256(21, size));
@@ -742,6 +747,27 @@ async fn mirrors_are_validated_and_used() {
     assert!(ranged("/file/mirror.bin") >= 1, "mirror unused");
     assert!(ranged("/file/primary.bin") >= 1);
     assert_eq!(ranged("/file/wrong.bin"), 0, "invalid mirror used");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_mirror_on_the_same_server_is_skipped() {
+    let srv = default_server().await;
+    let dir = tempfile::tempdir().unwrap();
+    let size = 8 * MIB;
+    let q = format!("size={size}&seed=23&throttle=4M");
+    let mut req = request(&srv.url(&format!("/file/main.bin?{q}")), dir.path(), 8);
+    req.max_request_size = Some(512 * 1024);
+    // Same host as the main link, another path: no extra speed, so it stays out.
+    req.mirrors = vec![Url::parse(&srv.url(&format!("/file/same-host.bin?{q}"))).unwrap()];
+    let done = wait(&engine().start(req, None, vec![]), 60).await.unwrap();
+    assert_eq!(sha256_file(&done.path), expected_sha256(23, size));
+    let used = srv
+        .stats()
+        .requests
+        .iter()
+        .filter(|r| r.uri.starts_with("/file/same-host.bin") && r.range.as_deref() != Some("bytes=0-0"))
+        .count();
+    assert_eq!(used, 0, "a mirror on the main link's server was used");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
