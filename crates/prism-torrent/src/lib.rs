@@ -14,6 +14,7 @@ use librqbit::{
 use std::str::FromStr;
 
 mod incoming;
+mod upnp;
 
 type ManagedTorrentHandle = Arc<ManagedTorrent>;
 use serde::{Deserialize, Serialize};
@@ -38,7 +39,9 @@ impl TorrentListen {
         self.enabled.then(|| librqbit::ListenerOptions {
             mode: librqbit::ListenerMode::TcpAndUtp,
             listen_addr: (std::net::Ipv6Addr::UNSPECIFIED, self.port).into(),
-            enable_upnp_port_forwarding: self.upnp,
+            // Prism forwards the port itself (`upnp`): librqbit only finds WANIPConnection
+            // routers, not PPPoE ones (WANPPPConnection).
+            enable_upnp_port_forwarding: false,
             ..Default::default()
         })
     }
@@ -182,6 +185,10 @@ pub struct TorrentEngine {
     extra_trackers: Mutex<Vec<String>>,
     /// A peer has connected to us at least once (the port is reachable from outside).
     ever_incoming: std::sync::atomic::AtomicBool,
+    /// The router forwards the port (UPnP), as of the last try.
+    upnp_mapped: Arc<std::sync::atomic::AtomicBool>,
+    /// Keeps the port forwarded; stopped with the session.
+    upnp_task: Mutex<Option<tokio::task::JoinHandle<()>>>,
 }
 
 /// Whether peers can reach the torrent session, for the status bar.
@@ -196,6 +203,8 @@ pub struct TorrentNetStatus {
     pub incoming: u32,
     /// A peer has connected to us since the session started: the port is open.
     pub reachable: bool,
+    /// The router forwards the port to us (UPnP).
+    pub forwarded: bool,
 }
 
 impl TorrentEngine {
@@ -225,7 +234,14 @@ impl TorrentEngine {
             trackers: trackers.iter().filter_map(|t| url::Url::parse(t).ok()).collect(),
             ..Default::default()
         };
-        Self::with_options(default_output, opts).await
+        let engine = Self::with_options(default_output, opts).await?;
+        if listen.enabled && listen.upnp {
+            if let Some(port) = engine.session.listen_addr().map(|a| a.port()) {
+                let task = upnp::spawn(port, engine.upnp_mapped.clone());
+                *engine.upnp_task.lock().unwrap() = Some(task);
+            }
+        }
+        Ok(engine)
     }
 
     /// A session that never touches the network (no DHT, trackers, listening or local
@@ -276,6 +292,8 @@ impl TorrentEngine {
             inspected: Mutex::new(HashMap::new()),
             extra_trackers: Mutex::new(Vec::new()),
             ever_incoming: Default::default(),
+            upnp_mapped: Default::default(),
+            upnp_task: Mutex::new(None),
         })
     }
 
@@ -291,6 +309,7 @@ impl TorrentEngine {
             port,
             incoming,
             reachable: self.ever_incoming.load(std::sync::atomic::Ordering::Relaxed),
+            forwarded: self.upnp_mapped.load(std::sync::atomic::Ordering::Relaxed),
         }
     }
 
@@ -497,6 +516,9 @@ impl TorrentEngine {
     }
 
     pub async fn shutdown(&self) {
+        if let Some(task) = self.upnp_task.lock().unwrap().take() {
+            task.abort();
+        }
         self.session.stop().await;
     }
 

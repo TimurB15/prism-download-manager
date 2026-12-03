@@ -136,6 +136,8 @@ export interface TorrentNetStatus {
   incoming: number;
   /** A peer has connected to us since the session started: the port is open. */
   reachable: boolean;
+  /** The router forwards the port to us (UPnP). */
+  forwarded: boolean;
 }
 
 /** A model (or dataset) on Hugging Face and its files (#29). */

@@ -125,11 +125,20 @@ export function StatusBar() {
  * connected yet — normal for the first minutes, a closed port if it stays. Grey: not listening. */
 function TorrentGlobe({ net }: { net: TorrentNetStatus }) {
   const state = !net.listening ? "off" : net.reachable ? "ok" : "wait";
-  const label = state === "ok" ? t("Peers can connect") : state === "wait" ? t("No incoming peers yet") : t("Not accepting peers");
+  const label =
+    state === "ok"
+      ? t("Peers can connect")
+      : state === "wait"
+        ? net.forwarded
+          ? t("Port forwarded, waiting for peers")
+          : t("No incoming peers yet")
+        : t("Not accepting peers");
   const tip =
     state === "ok"
       ? t("Port {port} is open — {count} peers connected to you", { port: net.port ?? 0, count: net.incoming })
-      : state === "wait"
+      : state === "wait" && net.forwarded
+        ? t("Your router forwards port {port} to Prism (UPnP). Turns green when the first peer connects.", { port: net.port ?? 0 })
+        : state === "wait"
         ? t("Listening on port {port}. Stays orange? The router may block it — turn on UPnP or forward the port.", { port: net.port ?? 0 })
         : t("Torrents only connect out. Turn on “Accept incoming peers” in Settings › Connection.");
   return (
