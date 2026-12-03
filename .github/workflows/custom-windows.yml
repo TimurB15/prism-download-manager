@@ -65,7 +65,7 @@ jobs:
           node-version: 24
           package-manager-cache: false
       - name: Rust tests (engine, core, torrent)
-        run: cargo test -p prism-engine -p prism-core -p prism-torrent
+        run: cargo test --no-fail-fast -p prism-engine -p prism-core -p prism-torrent
       - name: UI tests and types
         run: |
           npm ci --prefix app

@@ -336,11 +336,12 @@ impl Connection {
             if !matches!(u.scheme(), "udp" | "http" | "https" | "ws" | "wss") || u.host().is_none() {
                 continue;
             }
-            // `Url` already lowercases the scheme and host and drops a default http(s) port.
+            // `Url` lowercases the scheme and drops a default http(s) port; it lowercases the
+            // host only for http(s)/ws(s), not for udp, so that's done here.
             let key = format!(
                 "{}://{}{}{}{}",
                 u.scheme(),
-                u.host_str().unwrap_or_default(),
+                u.host_str().unwrap_or_default().to_ascii_lowercase(),
                 u.port().map(|p| format!(":{p}")).unwrap_or_default(),
                 u.path().trim_end_matches('/'),
                 u.query().map(|q| format!("?{q}")).unwrap_or_default(),
