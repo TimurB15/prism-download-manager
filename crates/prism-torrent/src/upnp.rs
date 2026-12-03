@@ -106,7 +106,8 @@ async fn discover() -> Result<Vec<url::Url>> {
     let mut buf = [0u8; 2048];
     let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
     while let Ok(Ok((n, _))) = tokio::time::timeout_at(deadline, sock.recv_from(&mut buf)).await {
-        let Some(loc) = header(&String::from_utf8_lossy(&buf[..n]), "location") else { continue };
+        let reply = String::from_utf8_lossy(&buf[..n]);
+        let Some(loc) = header(&reply, "location") else { continue };
         if let Ok(u) = url::Url::parse(loc.trim()) {
             if u.scheme() == "http" && !found.contains(&u) {
                 found.push(u);
