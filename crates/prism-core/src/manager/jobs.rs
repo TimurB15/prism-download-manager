@@ -196,6 +196,19 @@ impl Job {
         }
     }
 
+    /// Hands new mirrors to a running download (the engine checks each one before using it).
+    pub fn add_mirrors(&self, urls: Vec<Url>) {
+        if let Job::Engine(j) = self {
+            let handle = j.handle.clone();
+            tokio::spawn(async move {
+                match handle.add_mirrors(urls).await {
+                    Ok(n) => tracing::info!("{n} new sources added to a running download"),
+                    Err(e) => tracing::warn!("add mirrors: {}", e.user_message()),
+                }
+            });
+        }
+    }
+
     pub fn change_url(&self, url: Url) {
         if let Job::Engine(j) = self {
             let handle = j.handle.clone();

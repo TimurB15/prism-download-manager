@@ -280,23 +280,45 @@ export function RateField({ value, onCommit, label, width = 130 }: { value: numb
 }
 
 /** Editable list (one entry per line or comma-separated). */
-export function ListField({ value, onCommit, label, placeholder, rows = 3 }: { value: string[]; onCommit: (v: string[]) => void; label: string; placeholder?: string; rows?: number }) {
+export function ListField({ value, onCommit, label, placeholder, rows = 3, normalize, warning }: {
+  value: string[];
+  onCommit: (v: string[]) => void;
+  label: string;
+  placeholder?: string;
+  rows?: number;
+  /** Cleans the typed list before it's saved (and shown again), e.g. drops duplicates. */
+  normalize?: (list: string[]) => string[];
+  /** Shown under the field while the typed text has a problem (e.g. duplicates). */
+  warning?: (list: string[]) => string | null;
+}) {
   const [local, setLocal] = useState(value.join(", "));
   useEffect(() => setLocal(value.join(", ")), [value]);
+  const parse = (text: string) => text.split(/[,\n]/).map((s) => s.trim()).filter(Boolean);
+  const problem = warning?.(parse(local)) ?? null;
   return (
-    <textarea
-      className="textarea"
-      aria-label={label}
-      rows={rows}
-      placeholder={placeholder}
-      value={local}
-      spellCheck={false}
-      onChange={(e) => setLocal(e.target.value)}
-      onBlur={() => {
-        const list = local.split(/[,\n]/).map((s) => s.trim()).filter(Boolean);
-        if (list.join(",") !== value.join(",")) onCommit(list);
-      }}
-    />
+    <div className="listfield">
+      <textarea
+        className="textarea"
+        aria-label={label}
+        aria-invalid={problem ? true : undefined}
+        rows={rows}
+        placeholder={placeholder}
+        value={local}
+        spellCheck={false}
+        onChange={(e) => setLocal(e.target.value)}
+        onBlur={() => {
+          const typed = parse(local);
+          const list = normalize ? normalize(typed) : typed;
+          if (list.length !== typed.length) setLocal(list.join(", "));
+          if (list.join(",") !== value.join(",")) onCommit(list);
+        }}
+      />
+      {problem && (
+        <span role="status" className="listfield-warning">
+          {problem}
+        </span>
+      )}
+    </div>
   );
 }
 

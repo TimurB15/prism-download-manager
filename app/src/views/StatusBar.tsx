@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Icon } from "../design/icons";
 import { openMenuAt } from "../components/MenuHost";
 import { patchSettings } from "../lib/actions";
-import { api } from "../lib/api";
+import { api, type TorrentNetStatus } from "../lib/api";
 import { formatBytes, formatSpeed } from "../lib/format";
 import { t, tr } from "../lib/i18n";
 import { displayName } from "../lib/present";
@@ -25,6 +25,15 @@ export function StatusBar() {
   const [free, setFree] = useState<number | null>(null);
   const [next, setNext] = useState<[string, string | null][]>([]);
   const [integrationOk, setIntegrationOk] = useState<boolean | null>(null);
+  const [net, setNet] = useState<TorrentNetStatus | null>(null);
+
+  // Torrent reachability (like qBittorrent's globe): every 5 s while a torrent session runs.
+  useEffect(() => {
+    const load = () => void api.torrentStatus().then(setNet, () => setNet(null));
+    load();
+    const timer = window.setInterval(load, 5000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   const c = useMemo(() => {
     let active = 0;
@@ -75,6 +84,7 @@ export function StatusBar() {
         </span>
       )}
       <span className="spacer" />
+      {net && <TorrentGlobe net={net} />}
       {/* Quick proxy switch (#222), once a proxy has been set up in Settings › Proxy. */}
       {proxy && (proxy.address.trim() || proxy.mode === "none") && (
         <button type="button" className="sb sb--btn" onClick={(e) => openProxyMenu(e.currentTarget)} data-tip={t("Proxy")}>
@@ -108,6 +118,31 @@ export function StatusBar() {
         <Icon name={bottomOpen ? "chevron-down" : "chevron-up"} size={13} strokeWidth={2} />
       </button>
     </footer>
+  );
+}
+
+/** Green: a peer has connected to us (the port is open). Orange: listening, but nobody has
+ * connected yet — normal for the first minutes, a closed port if it stays. Grey: not listening. */
+function TorrentGlobe({ net }: { net: TorrentNetStatus }) {
+  const state = !net.listening ? "off" : net.reachable ? "ok" : "wait";
+  const label = state === "ok" ? t("Peers can connect") : state === "wait" ? t("No incoming peers yet") : t("Not accepting peers");
+  const tip =
+    state === "ok"
+      ? t("Port {port} is open — {count} peers connected to you", { port: net.port ?? 0, count: net.incoming })
+      : state === "wait"
+        ? t("Listening on port {port}. Stays orange? The router may block it — turn on UPnP or forward the port.", { port: net.port ?? 0 })
+        : t("Torrents only connect out. Turn on “Accept incoming peers” in Settings › Connection.");
+  return (
+    <button
+      type="button"
+      className={`sb sb--btn${state === "ok" ? " ok" : state === "wait" ? " warn" : ""}`}
+      data-tip={tip}
+      aria-label={`${label}. ${tip}`}
+      onClick={() => useUi.getState().openSheet({ kind: "settings", section: "connection" })}
+    >
+      <Icon name="globe" size={12} strokeWidth={2} />
+      {state === "ok" ? tr("Peers {count}", { count: <b>{net.incoming}</b> }) : label}
+    </button>
   );
 }
 

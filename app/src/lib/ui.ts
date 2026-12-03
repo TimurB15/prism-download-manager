@@ -19,6 +19,7 @@ export type Dialog =
   | { kind: "batch" }
   | { kind: "speedLimit"; ids: string[] }
   | { kind: "refreshUrl"; id: string }
+  | { kind: "addSources"; id: string }
   | { kind: "redownload"; ids: string[] };
 
 export type MenuEntry =

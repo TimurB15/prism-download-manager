@@ -10,6 +10,7 @@ import { type DeepPartial, patchSettings } from "../../lib/actions";
 import { api, type HfContext, type IntegrationStatus, type ToolStatus } from "../../lib/api";
 import { inkOn, parseHex, setCustomAccent } from "../../lib/color";
 import { formatDate } from "../../lib/format";
+import { dedupeTrackers } from "../../lib/trackers";
 import { getLocale, LANGUAGES, t, tk } from "../../lib/i18n";
 import { needsRepair } from "../../lib/integration";
 import { openUrl, REPO_URL } from "../../lib/links";
@@ -221,6 +222,36 @@ function SoundSelect({ label, kind, file, value, builtIn, onPick }: { label: str
   );
 }
 
+/** Where the daily tracker list comes from, when it was last fetched, and "Update now". */
+function TrackerListRow({ s }: { s: Settings }) {
+  const [busy, setBusy] = useState(false);
+  const fetched = s.connection.torrentTrackersFetched ?? [];
+  const at = s.connection.torrentTrackersUpdatedAt ?? 0;
+  const status = at > 0 ? t("{count} trackers · updated {when}", { count: fetched.length, when: formatDate(at) }) : t("Not downloaded yet");
+  const update = async () => {
+    setBusy(true);
+    const n = await attempt(api.refreshTrackers(), t("The tracker list could not be downloaded"));
+    setBusy(false);
+    if (n !== undefined) toast(t("{count} public trackers ready", { count: n }), { kind: "success", body: t("New torrents use them now; torrents already in Prism after a restart.") });
+  };
+  return (
+    <Row title={t("Tracker list address")} hint={status} align="start">
+      <div className="tracker-src">
+        <TextField
+          value={s.connection.torrentTrackersUrl ?? ""}
+          onCommit={(v) => save({ connection: { torrentTrackersUrl: v.trim() } })}
+          label={t("Tracker list address")}
+          mono
+          placeholder="https://ngosang.github.io/trackerslist/trackers_all.txt"
+        />
+        <button type="button" className="btn" disabled={busy} onClick={() => void update()}>
+          {busy ? t("Updating…") : t("Update now")}
+        </button>
+      </div>
+    </Row>
+  );
+}
+
 const Toggle = ({ title, hint, value, onChange }: { title: string; hint?: string; value: boolean; onChange: (v: boolean) => void }) => (
   <Row title={title} hint={hint}>
     <Switch checked={value} label={title} onChange={onChange} />
@@ -420,8 +451,54 @@ function SectionBody({ id, s }: { id: string; s: Settings }) {
           </Row>
         </Group>
         <Group title={t("Torrents")}>
-          <Row title={t("Extra trackers")} hint={t("Added to every torrent next to its own; private torrents keep only theirs")} align="start">
-            <ListField value={s.connection.torrentTrackers ?? []} onCommit={(v) => save({ connection: { torrentTrackers: v } })} label={t("Extra trackers")} placeholder="udp://tracker.example.org:1337/announce" rows={3} />
+          <Row title={t("Extra trackers")} hint={t("Added to every torrent, also ones already in Prism (after a restart)")} align="start">
+            <ListField
+              value={s.connection.torrentTrackers ?? []}
+              onCommit={(v) => save({ connection: { torrentTrackers: v } })}
+              normalize={(list) => {
+                const { list: unique, duplicates } = dedupeTrackers(list);
+                if (duplicates.length > 0) {
+                  toast(
+                    duplicates.length === 1 ? t("1 duplicate tracker removed") : t("{count} duplicate trackers removed", { count: duplicates.length }),
+                    { kind: "info", body: duplicates.slice(0, 5).join("\n") + (duplicates.length > 5 ? "\n…" : "") },
+                  );
+                }
+                return unique;
+              }}
+              warning={(list) => {
+                const n = dedupeTrackers(list).duplicates.length;
+                if (n === 0) return null;
+                return n === 1 ? t("1 tracker is already in the list — it will be removed") : t("{count} trackers are already in the list — they will be removed", { count: n });
+              }}
+              label={t("Extra trackers")}
+              placeholder="udp://tracker.example.org:1337/announce"
+              rows={3}
+            />
+          </Row>
+          <Toggle
+            title={t("Update public trackers daily")}
+            hint={t("Downloads a list of working public trackers once a day and uses it next to your own (duplicates are left out)")}
+            value={s.connection.torrentTrackersAuto ?? true}
+            onChange={(v) => save({ connection: { torrentTrackersAuto: v } })}
+          />
+          {(s.connection.torrentTrackersAuto ?? true) && <TrackerListRow s={s} />}
+          <Toggle
+            title={t("Accept incoming peers")}
+            hint={t("Lets more peers connect to you — usually much faster. Applies after restarting Prism")}
+            value={s.connection.torrentListen ?? true}
+            onChange={(v) => save({ connection: { torrentListen: v } })}
+          />
+          <Row title={t("Listening port")} hint={t("TCP and uTP; 0 = random. Applies after restarting Prism")}>
+            <NumberField value={s.connection.torrentPort ?? 52815} min={0} max={65535} label={t("Listening port")} onCommit={(v) => save({ connection: { torrentPort: v } })} width={110} />
+          </Row>
+          <Toggle
+            title={t("Forward port with UPnP")}
+            hint={t("Asks your router to open the port. Applies after restarting Prism")}
+            value={s.connection.torrentUpnp ?? true}
+            onChange={(v) => save({ connection: { torrentUpnp: v } })}
+          />
+          <Row title={t("Upload limit")} hint={t("About 80% of your upload speed is fastest; empty = unlimited")}>
+            <RateField value={s.connection.torrentUploadLimit ?? 0} onCommit={(v) => save({ connection: { torrentUploadLimit: v } })} label={t("Upload limit")} width={150} />
           </Row>
         </Group>
         </>

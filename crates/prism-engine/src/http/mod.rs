@@ -151,6 +151,22 @@ impl Sources {
         }
     }
 
+    /// Whether mirror `i`, ending up at `final_url`, is served by the same server (host) as the
+    /// primary or as a mirror already in rotation: it would add no speed, only more connections
+    /// to one server, so it stays out.
+    pub(crate) fn same_server_as_other(&self, i: usize, final_url: &Url) -> bool {
+        let g = self.lock();
+        let host = |u: &Url| u.host_str().map(str::to_ascii_lowercase);
+        let Some(mine) = host(final_url) else { return false };
+        let primary = g.final_url.as_ref().unwrap_or(&g.original);
+        if host(primary).as_ref() == Some(&mine) || host(&g.original).as_ref() == Some(&mine) {
+            return true;
+        }
+        g.mirrors.iter().enumerate().any(|(j, m)| {
+            j != i && m.validated && host(m.final_url.as_ref().unwrap_or(&m.url)).as_ref() == Some(&mine)
+        })
+    }
+
     /// Marks a mirror as validated (same size as the primary).
     pub(crate) fn validate_mirror(&self, i: usize, final_url: Option<Url>) {
         if let Some(m) = self.lock().mirrors.get_mut(i) {
@@ -161,6 +177,33 @@ impl Sources {
 
     pub(crate) fn mirror_urls(&self) -> Vec<Url> {
         self.lock().mirrors.iter().map(|m| m.url.clone()).collect()
+    }
+
+    /// Adds mirrors while the download runs: the ones on a server (host) that neither the
+    /// primary nor a mirror already has. Returns `(index, url)` of each one added, to validate.
+    pub(crate) fn add_mirrors(&self, urls: Vec<Url>) -> Vec<(usize, Url)> {
+        let mut g = self.lock();
+        let host = |u: &Url| u.host_str().map(str::to_ascii_lowercase);
+        let mut hosts: Vec<String> = [Some(&g.original), g.final_url.as_ref()]
+            .into_iter()
+            .flatten()
+            .chain(g.mirrors.iter().flat_map(|m| [Some(&m.url), m.final_url.as_ref()]).flatten())
+            .filter_map(host)
+            .collect();
+        let mut added = Vec::new();
+        for url in urls {
+            if !matches!(url.scheme(), "http" | "https") {
+                continue;
+            }
+            let Some(h) = host(&url) else { continue };
+            if hosts.contains(&h) {
+                continue;
+            }
+            hosts.push(h);
+            g.mirrors.push(Mirror { url: url.clone(), final_url: None, validated: false, benched_until: None });
+            added.push((g.mirrors.len() - 1, url));
+        }
+        added
     }
 
     /// Whether `url` is on the site of the download's own link or of one of its mirrors (not
@@ -540,5 +583,22 @@ mod tests {
         assert_eq!(s.pick(0), (SourceRef::Primary, f, true));
         s.drop_final(SourceRef::Primary);
         assert_eq!(s.pick(0), (SourceRef::Primary, p, false));
+    }
+
+    #[test]
+    fn mirrors_on_the_same_server_are_spotted() {
+        let u = |s: &str| Url::parse(s).unwrap();
+        let mirrors = [u("https://m1.org/f.iso"), u("https://M1.org/other/f.iso"), u("https://m2.org/f.iso")];
+        let s = Sources::new(u("https://main.org/f.iso"), None, &mirrors);
+        // A mirror on the primary's server, or one that redirects there.
+        assert!(s.same_server_as_other(0, &u("https://main.org/elsewhere/f.iso")));
+        // A new server is fine; once it's in rotation a second link to it is not.
+        assert!(!s.same_server_as_other(0, &mirrors[0]));
+        s.validate_mirror(0, None);
+        assert!(s.same_server_as_other(1, &mirrors[1]));
+        assert!(!s.same_server_as_other(2, &mirrors[2]));
+        // The primary's redirect target counts as the primary's server too.
+        s.on_redirected(SourceRef::Primary, &u("https://cdn.org/f.iso"));
+        assert!(s.same_server_as_other(2, &u("https://cdn.org/f.iso")));
     }
 }

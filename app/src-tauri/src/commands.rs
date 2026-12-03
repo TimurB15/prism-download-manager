@@ -53,6 +53,28 @@ pub struct AddUrlArgs {
     username: Option<String>,
     password: Option<String>,
     file_name: Option<String>,
+    /// Other addresses of the same file; the download pulls from all of them at once.
+    #[serde(default)]
+    mirrors: Vec<String>,
+}
+
+/// The mirrors that are http(s) addresses on a server (host) that neither `url` nor an earlier
+/// mirror uses: a second link to one server adds no speed. The engine checks again after
+/// redirects.
+fn clean_mirrors(url: &str, mirrors: &[String]) -> Vec<String> {
+    let host = |s: &str| url::Url::parse(s).ok().and_then(|u| u.host_str().map(str::to_ascii_lowercase));
+    let mut hosts: Vec<String> = host(url).into_iter().collect();
+    let mut out: Vec<String> = Vec::new();
+    for m in mirrors {
+        let m = m.trim();
+        let ok = url::Url::parse(m).is_ok_and(|u| matches!(u.scheme(), "http" | "https"));
+        let Some(h) = host(m).filter(|_| ok) else { continue };
+        if !hosts.contains(&h) {
+            hosts.push(h);
+            out.push(m.to_string());
+        }
+    }
+    out
 }
 
 /// Open the "Download File" dialog for a URL typed or pasted by the user.
@@ -65,12 +87,14 @@ pub async fn add_url(core: State<'_, Core>, args: AddUrlArgs) -> CmdResult<Captu
     if !(url.contains("://") || url.starts_with("magnet:")) {
         return Err("The address must start with http://, https://, ftp:// or magnet:".into());
     }
+    let mirrors = clean_mirrors(&url, &args.mirrors);
     let n = NewItem {
         url,
         referer: args.referer,
         username: args.username.filter(|u| !u.is_empty()),
         password: args.password,
         file_name: args.file_name.filter(|f| !f.is_empty()),
+        mirrors,
         ..Default::default()
     };
     Ok(core.capture(n, CaptureSource::Manual))
@@ -500,9 +524,28 @@ pub async fn update_item(
     core.update_item(&id, patch).map_err(err)
 }
 
+/// Adds other links to the same file to a download (running or paused); returns how many were
+/// new servers.
+#[tauri::command]
+pub async fn add_mirrors(core: State<'_, Core>, id: String, urls: Vec<String>) -> CmdResult<usize> {
+    core.add_mirrors(&id, &urls).map_err(err)
+}
+
 #[tauri::command]
 pub async fn item_details(core: State<'_, Core>, id: String) -> CmdResult<Option<ItemDetails>> {
     Ok(core.item_details(&id))
+}
+
+/// Whether torrent peers can reach us (status bar); `null` while no torrent runs.
+#[tauri::command]
+pub async fn torrent_status(core: State<'_, Core>) -> CmdResult<Option<prism_torrent::TorrentNetStatus>> {
+    Ok(core.torrent_net_status())
+}
+
+/// Downloads the public tracker list now; returns how many trackers it had.
+#[tauri::command]
+pub async fn refresh_trackers(core: State<'_, Core>) -> CmdResult<usize> {
+    core.refresh_trackers().await.map_err(err)
 }
 
 #[tauri::command]

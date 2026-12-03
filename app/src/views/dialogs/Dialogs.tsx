@@ -13,6 +13,8 @@ import type { Category } from "../../lib/types";
 import { attempt, toast, useUi } from "../../lib/ui";
 import { pickFolder } from "../../lib/win";
 import { propertiesTitle, showInFolderLabel } from "../../lib/platform";
+import { checkMirrors, mirrorSources } from "../../lib/mirrors";
+import { MirrorList } from "../../components/MirrorList";
 
 /** Renders whichever small in-window dialog is open. */
 export function Dialogs() {
@@ -26,6 +28,7 @@ export function Dialogs() {
       <BatchDialog open={dialog?.kind === "batch"} onClose={close} />
       <SpeedLimitDialog ids={dialog?.kind === "speedLimit" ? dialog.ids : null} onClose={close} />
       <RefreshUrlDialog id={dialog?.kind === "refreshUrl" ? dialog.id : null} onClose={close} />
+      <AddSourcesDialog id={dialog?.kind === "addSources" ? dialog.id : null} onClose={close} />
       <RedownloadDialog ids={dialog?.kind === "redownload" ? dialog.ids : null} onClose={close} />
     </>
   );
@@ -478,6 +481,69 @@ function SpeedLimitDialog({ ids, onClose }: { ids: string[] | null; onClose: () 
 }
 
 // ---------------------------------------------------------------------------------------
+
+/** More links to the same file for a download that's running or paused: each new server takes
+ * part of the connections at once (after Prism checks it has the same file size). */
+function AddSourcesDialog({ id, onClose }: { id: string | null; onClose: () => void }) {
+  const item = useApp((s) => (id ? s.items[id] : undefined));
+  const [text, setText] = useState("");
+  useEffect(() => setText(""), [id]);
+  const existing = item?.mirrors ?? [];
+  const list = item ? checkMirrors(item.url, text, existing) : [];
+  const fresh = mirrorSources(list);
+  const save = async () => {
+    if (!item || fresh.length === 0) return;
+    const n = await attempt(api.addMirrors(item.id, fresh), t("The sources could not be added"));
+    if (n === undefined) return;
+    const running = item.status === "downloading" || item.status === "connecting";
+    toast(n === 1 ? t("1 source added") : t("{count} sources added", { count: n }), {
+      kind: "success",
+      body: running ? t("Prism checks each one and spreads the connections over them now.") : t("They're used when the download resumes."),
+    });
+    onClose();
+  };
+  return (
+    <Modal
+      open={!!item}
+      onClose={onClose}
+      width={600}
+      title={t("Add sources")}
+      icon={<Icon name="link" size={18} className="text-accent" />}
+      footer={
+        <>
+          <span className="spacer" />
+          <button type="button" className="btn btn--ghost" onClick={onClose}>
+            {t("Cancel")}
+          </button>
+          <button type="button" className="btn btn--primary" disabled={fresh.length === 0} onClick={save}>
+            {fresh.length > 1 ? t("Add {count} sources", { count: fresh.length }) : t("Add source")}
+          </button>
+        </>
+      }
+    >
+      <p className="dialog-text">
+        {t("Paste other links to the same file. Prism downloads different parts from every server at once — it keeps its progress, and skips links on a server it already uses.")}
+      </p>
+      <Field label={t("Sources now")}>
+        <ul className="mirrorlist">
+          {[item?.url ?? "", ...existing].map((u, i) => (
+            <li key={u + i} className="mirrorlist__item mirrorlist__item--ok">
+              <Icon name="check" size={12} strokeWidth={2.4} />
+              <span className="mirrorlist__url" title={u}>
+                {u}
+              </span>
+              <span className="mirrorlist__note">{i === 0 ? t("Main link") : t("Mirror")}</span>
+            </li>
+          ))}
+        </ul>
+      </Field>
+      <Field label={t("New sources")}>
+        <TextArea value={text} onChange={setText} label={t("New sources")} rows={4} placeholder={"https://mirror1.example.org/file.iso\nhttps://mirror2.example.org/file.iso"} />
+      </Field>
+      <MirrorList list={list} servers={1 + existing.length} />
+    </Modal>
+  );
+}
 
 function RefreshUrlDialog({ id, onClose }: { id: string | null; onClose: () => void }) {
   const item = useApp((s) => (id ? s.items[id] : undefined));

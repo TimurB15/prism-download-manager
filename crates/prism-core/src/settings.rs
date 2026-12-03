@@ -283,18 +283,70 @@ pub struct Connection {
     /// Trackers added to every torrent next to its own (#175), as the user typed them; see
     /// [`Connection::extra_trackers`].
     pub torrent_trackers: Vec<String>,
+    /// Accept incoming torrent peers (applies after a restart).
+    pub torrent_listen: bool,
+    /// Port for incoming torrent peers, TCP and uTP (0 = random; applies after a restart).
+    pub torrent_port: u16,
+    /// Forward the torrent port in the router via UPnP (applies after a restart).
+    pub torrent_upnp: bool,
+    /// Torrent upload limit in bytes/s (0 = unlimited; the global speed limit still applies).
+    pub torrent_upload_limit: u64,
+    /// Download a public tracker list from [`Self::torrent_trackers_url`] once a day and add it
+    /// to the user's own list.
+    pub torrent_trackers_auto: bool,
+    /// Where the public tracker list comes from (one tracker per line).
+    pub torrent_trackers_url: String,
+    /// The last list downloaded from it (kept apart from the user's own list).
+    pub torrent_trackers_fetched: Vec<String>,
+    /// When it was downloaded (ms since the epoch, 0 = never).
+    pub torrent_trackers_updated_at: i64,
 }
 
+/// A public, daily-updated list of working trackers.
+pub const DEFAULT_TRACKERS_URL: &str = "https://ngosang.github.io/trackerslist/trackers_all.txt";
+
 impl Connection {
-    /// The torrent trackers that are tracker addresses (udp, http(s) or ws(s) URLs), each once.
+    /// The torrent upload limit after the global one (`global` 0 = off), 0 = unlimited.
+    pub fn torrent_upload_bps(&self, global: u64) -> u64 {
+        match (self.torrent_upload_limit, global) {
+            (0, g) => g,
+            (u, 0) => u,
+            (u, g) => u.min(g),
+        }
+    }
+
+    pub fn torrent_listen(&self) -> prism_torrent::TorrentListen {
+        prism_torrent::TorrentListen {
+            enabled: self.torrent_listen,
+            port: self.torrent_port,
+            upnp: self.torrent_upnp,
+        }
+    }
+
+    /// The torrent trackers that are tracker addresses (udp, http(s) or ws(s) URLs), each once:
+    /// two spellings of one tracker (case, a trailing slash, a default http(s) port) count as one.
+    /// The user's own list comes first, then the downloaded one while automatic updates are on.
     pub fn extra_trackers(&self) -> Vec<String> {
         let mut out: Vec<String> = Vec::new();
-        for t in &self.torrent_trackers {
+        let mut seen: Vec<String> = Vec::new();
+        let fetched = if self.torrent_trackers_auto { &self.torrent_trackers_fetched[..] } else { &[] };
+        for t in self.torrent_trackers.iter().chain(fetched) {
             let t = t.trim();
-            let ok = url::Url::parse(t).is_ok_and(|u| {
-                matches!(u.scheme(), "udp" | "http" | "https" | "ws" | "wss") && u.host().is_some()
-            });
-            if ok && !out.iter().any(|o| o == t) {
+            let Ok(u) = url::Url::parse(t) else { continue };
+            if !matches!(u.scheme(), "udp" | "http" | "https" | "ws" | "wss") || u.host().is_none() {
+                continue;
+            }
+            // `Url` already lowercases the scheme and host and drops a default http(s) port.
+            let key = format!(
+                "{}://{}{}{}{}",
+                u.scheme(),
+                u.host_str().unwrap_or_default(),
+                u.port().map(|p| format!(":{p}")).unwrap_or_default(),
+                u.path().trim_end_matches('/'),
+                u.query().map(|q| format!("?{q}")).unwrap_or_default(),
+            );
+            if !seen.contains(&key) {
+                seen.push(key);
                 out.push(t.to_string());
             }
         }
@@ -311,6 +363,14 @@ impl Default for Connection {
             http_version: HttpVersion::Http1,
             max_connections_per_host: 0,
             torrent_trackers: Vec::new(),
+            torrent_listen: true,
+            torrent_port: 52815,
+            torrent_upnp: true,
+            torrent_upload_limit: 0,
+            torrent_trackers_auto: true,
+            torrent_trackers_url: DEFAULT_TRACKERS_URL.into(),
+            torrent_trackers_fetched: Vec::new(),
+            torrent_trackers_updated_at: 0,
         }
     }
 }
@@ -701,6 +761,34 @@ mod tests {
                 "wss://tracker.example/ws",
             ]
         );
+    }
+
+    #[test]
+    fn downloaded_trackers_join_the_own_list_without_copies() {
+        let mut s = Settings::default();
+        s.connection.torrent_trackers = vec!["udp://a.example:1/announce".into()];
+        s.connection.torrent_trackers_fetched = vec![
+            "UDP://A.example:1/announce/".into(),
+            "http://b.example:80/announce".into(),
+            "http://b.example/announce".into(),
+        ];
+        assert_eq!(
+            s.connection.extra_trackers(),
+            ["udp://a.example:1/announce", "http://b.example:80/announce"]
+        );
+        s.connection.torrent_trackers_auto = false;
+        assert_eq!(s.connection.extra_trackers(), ["udp://a.example:1/announce"]);
+    }
+
+    #[test]
+    fn torrent_upload_limit_is_the_lower_of_both() {
+        let mut c = Connection::default();
+        assert_eq!(c.torrent_upload_bps(0), 0);
+        assert_eq!(c.torrent_upload_bps(500), 500);
+        c.torrent_upload_limit = 300;
+        assert_eq!(c.torrent_upload_bps(0), 300);
+        assert_eq!(c.torrent_upload_bps(500), 300);
+        assert_eq!(c.torrent_upload_bps(200), 200);
     }
 
     #[test]

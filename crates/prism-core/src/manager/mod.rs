@@ -421,7 +421,7 @@ impl Core {
         self.apply_engine_config();
         self.0.video.set_options(jobs::video_options(&s));
         if let Some(t) = self.0.torrent.get() {
-            t.set_limits(global, global);
+            t.set_limits(global, s.connection.torrent_upload_bps(global));
             t.set_extra_trackers(s.connection.extra_trackers());
         }
     }
@@ -599,6 +599,47 @@ impl Core {
             }
         }
         Ok(updated)
+    }
+
+    /// Adds sources (other links to the same file) to a download, running or not: they're saved
+    /// with it, and a running download starts checking and using them at once. Links on a server
+    /// the download already uses are left out (no extra speed). Returns how many were added.
+    pub fn add_mirrors(&self, id: &str, urls: &[String]) -> Result<usize> {
+        let _rt = crate::rt::enter();
+        let host = |s: &str| url::Url::parse(s.trim()).ok().filter(|u| matches!(u.scheme(), "http" | "https")).and_then(|u| u.host_str().map(str::to_ascii_lowercase));
+        let added = self
+            .with_item(id, |item| {
+                if item.kind != ItemKind::Http {
+                    return Err(anyhow!("Only web (http/https) downloads can use extra sources"));
+                }
+                let mut hosts: Vec<String> = [Some(item.url.as_str()), item.final_url.as_deref()]
+                    .into_iter()
+                    .flatten()
+                    .chain(item.mirrors.iter().map(String::as_str))
+                    .filter_map(host)
+                    .collect();
+                let mut added = Vec::new();
+                for u in urls {
+                    let u = u.trim();
+                    let Some(h) = host(u) else { continue };
+                    if !hosts.contains(&h) {
+                        hosts.push(h);
+                        added.push(u.to_string());
+                    }
+                }
+                item.mirrors.extend(added.iter().cloned());
+                if let Some(req) = item.request.as_mut().and_then(|r| r.as_object_mut()) {
+                    req.insert("mirrors".into(), serde_json::json!(item.mirrors));
+                }
+                Ok(added)
+            })
+            .ok_or_else(|| anyhow!("unknown item"))??;
+        if !added.is_empty()
+            && let Some(job) = self.0.state.lock().jobs.get(id)
+        {
+            job.add_mirrors(added.iter().filter_map(|u| url::Url::parse(u).ok()).collect());
+        }
+        Ok(added.len())
     }
 
     // ----- start / pause / delete --------------------------------------------------------------
@@ -993,6 +1034,16 @@ impl Core {
                 core.queue_tick();
             }
         });
+        // The public tracker list: checked a minute after start, then hourly (fetched daily).
+        let core = self.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_secs(60)).await;
+            let mut tick = tokio::time::interval(Duration::from_secs(3600));
+            loop {
+                tick.tick().await;
+                core.refresh_trackers_if_due().await;
+            }
+        });
     }
 
     fn progress_tick(&self, sample_history: bool) {
@@ -1185,6 +1236,8 @@ impl Core {
         let data_dir = self.0.data_dir.clone();
         let default_dir = self.settings().downloads.default_dir;
         let keep = self.torrents_to_keep();
+        let listen = self.settings().connection.torrent_listen();
+        let trackers = self.settings().connection.extra_trackers();
         let engine = self
             .0
             .torrent
@@ -1193,6 +1246,8 @@ impl Core {
                     &data_dir.join("torrent-session"),
                     default_dir,
                     &|hash| keep(hash),
+                    listen,
+                    &trackers,
                 )
                 .await
             })
@@ -1203,9 +1258,65 @@ impl Core {
         } else {
             0
         };
-        engine.set_limits(global, global);
+        engine.set_limits(global, s.connection.torrent_upload_bps(global));
         engine.set_extra_trackers(s.connection.extra_trackers());
         Ok(engine)
+    }
+
+    /// Whether peers can reach the torrent session; `None` while no torrent has started it.
+    pub fn torrent_net_status(&self) -> Option<prism_torrent::TorrentNetStatus> {
+        self.0.torrent.get().map(|t| t.net_status())
+    }
+
+    /// Downloads the public tracker list (Settings › Connection) and keeps it next to the
+    /// user's own. Returns how many trackers it had.
+    pub async fn refresh_trackers(&self) -> Result<usize> {
+        let url = self.settings().connection.torrent_trackers_url.trim().to_string();
+        if !(url.starts_with("https://") || url.starts_with("http://")) {
+            return Err(anyhow!("The tracker list address must start with https://"));
+        }
+        let client = reqwest::Client::builder()
+            .timeout(Duration::from_secs(30))
+            .user_agent(concat!("Prism/", env!("CARGO_PKG_VERSION")))
+            .build()?;
+        let resp = client.get(&url).send().await?.error_for_status()?;
+        // A tracker list is a few KB; refuse anything that is clearly not one.
+        if resp.content_length().is_some_and(|n| n > 2 << 20) {
+            return Err(anyhow!("The tracker list is too big"));
+        }
+        let text = resp.text().await?;
+        let list: Vec<String> = text
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty() && !l.starts_with('#'))
+            .take(1000)
+            .map(String::from)
+            .collect();
+        let mut probe = crate::settings::Connection::default();
+        probe.torrent_trackers = list;
+        let valid = probe.extra_trackers();
+        if valid.is_empty() {
+            return Err(anyhow!("No trackers found at that address"));
+        }
+        let n = valid.len();
+        self.update_settings(&serde_json::json!({"connection": {
+            "torrentTrackersFetched": valid,
+            "torrentTrackersUpdatedAt": now_ms(),
+        }}))?;
+        tracing::info!("tracker list updated: {n} trackers from {url}");
+        Ok(n)
+    }
+
+    /// Refreshes the public tracker list once a day while automatic updates are on.
+    async fn refresh_trackers_if_due(&self) {
+        let c = self.settings().connection;
+        let day = 86_400_000;
+        if c.torrent_trackers_auto
+            && now_ms() - c.torrent_trackers_updated_at > day
+            && let Err(e) = self.refresh_trackers().await
+        {
+            tracing::warn!("tracker list update failed: {e:#}");
+        }
     }
 
     /// Which saved torrents the session should load again: the ones of downloads that aren't

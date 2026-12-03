@@ -91,6 +91,14 @@ button.input:focus-visible { box-shadow: inset 0 0 0 1px var(--accent), 0 0 0 3p
 .split .btn:last-child { border-start-start-radius: 0; border-end-start-radius: 0; border-start-end-radius: 8px; border-end-end-radius: 8px; width: 28px; padding: 0; margin-inline-start: 1px; }
 .disclose { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--text-tertiary); font-weight: 500; }
 .disclose:hover { color: var(--text-secondary); }
+.mirrorlist { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 3px; max-height: 120px; overflow-y: auto; }
+.mirrorlist__item { display: grid; grid-template-columns: 14px minmax(0, 1fr) auto; align-items: center; gap: 6px; font-size: 12px; }
+.mirrorlist__item--ok .icon { color: var(--success); }
+.mirrorlist__item--skip { color: var(--text-tertiary); }
+.mirrorlist__item--skip .mirrorlist__url { text-decoration: line-through; }
+.mirrorlist__item--skip .icon { color: var(--warning, #e0a43a); }
+.mirrorlist__url { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-mono, monospace); }
+.mirrorlist__note { white-space: nowrap; color: var(--text-tertiary); }
 .banner { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border-radius: 12px; font-size: 13px; }
 .banner--ok { background: rgb(var(--success-rgb) / 0.1); box-shadow: inset 0 0 0 1px rgb(var(--success-rgb) / 0.25); }
 .banner--ok > .icon { color: var(--success); }

@@ -50,6 +50,7 @@ export function applyPreviewParams() {
       category: { kind: "category", category: app.categories.find((c) => c.id === arg) },
       speedLimit: { kind: "speedLimit", ids },
       refreshUrl: { kind: "refreshUrl", id: ids[0] },
+      addSources: { kind: "addSources", id: ids[0] },
     };
     if (map[kind]) ui.openDialog(map[kind]!);
   }

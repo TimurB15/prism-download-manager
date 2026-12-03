@@ -58,7 +58,8 @@ fn spec(kind: &str) -> Spec {
             min_size: Some((560.0, 540.0)),
             ..s(640.0, 600.0, false, true, "Tools")
         },
-        "addurl" => s(600.0, 300.0, true, false, "Add URL"),
+        // Tall enough for the mirrors list when it's opened.
+        "addurl" => s(600.0, 500.0, true, false, "Add URL"),
         "mini" => s(360.0, 220.0, true, false, "Prism Mini"),
         "dropzone" => s(112.0, 112.0, true, false, "Prism Drop Zone"),
         _ => s(720.0, 560.0, false, true, "Prism"),

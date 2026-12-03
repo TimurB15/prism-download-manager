@@ -28,7 +28,12 @@
 .srow__t1 { font-size: 13px; font-weight: 500; }
 .srow__t2 { font-size: 12px; color: var(--text-tertiary); margin-top: 2px; overflow-wrap: anywhere; }
 .srow > .input, .srow > label.input { width: 300px; flex: none; }
-.srow > .textarea { width: 340px; flex: none; }
+.srow > .textarea, .srow > .listfield { width: 340px; flex: none; }
+.listfield { display: flex; flex-direction: column; gap: 6px; width: 100%; }
+.listfield-warning { font-size: 12px; color: var(--warning, #e0a43a); }
+.srow > .tracker-src { width: 340px; flex: none; display: flex; gap: 8px; align-items: center; }
+.tracker-src > .input { flex: 1; min-width: 0; }
+.tracker-src > .btn { flex: none; }
 .srow .withbtn { width: 380px; flex: none; }
 .srow--actions { justify-content: flex-end; gap: 8px; }
 /* Settings that match the search. */

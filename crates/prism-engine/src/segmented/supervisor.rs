@@ -44,6 +44,11 @@ pub(crate) trait UrlChanger: Send + Sync {
         &self,
         url: Url,
     ) -> Pin<Box<dyn Future<Output = Result<(), EngineError>> + Send + '_>>;
+
+    /// Adds sources to the running transfer; returns how many are new servers.
+    fn add_mirrors(&self, _urls: Vec<Url>) -> Result<usize, EngineError> {
+        Err(EngineError::Unsupported { message: "adding sources to this download".into() })
+    }
 }
 
 /// Connection-count parameters.
@@ -225,6 +230,13 @@ pub(crate) async fn supervise<FF: FetcherFactory>(
                     if result.is_ok() {
                         ctx.job.emit(DownloadEvent::UrlChanged { url });
                     }
+                    let _ = reply.send(result);
+                }
+                Command::AddMirrors(urls, reply) => {
+                    let result = match changer {
+                        Some(c) => c.add_mirrors(urls),
+                        None => Err(EngineError::Unsupported { message: "adding sources to this download".into() }),
+                    };
                     let _ = reply.send(result);
                 }
             },

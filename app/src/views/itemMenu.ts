@@ -82,6 +82,12 @@ export function itemMenu(ids: string[]): MenuEntry[] {
       onSelect: () => (list.some((i) => i.status === "completed" && !st.missing[i.id]) ? ui.openDialog({ kind: "redownload", ids }) : actions.redownload(ids)),
     },
     { label: t("Refresh download address…"), icon: "refresh-url", disabled: !one || done, onSelect: () => one && ui.openDialog({ kind: "refreshUrl", id: one.id }) },
+    {
+      label: t("Add sources (mirrors)…"),
+      icon: "link",
+      disabled: !one || done || one.kind !== "http",
+      onSelect: () => one && ui.openDialog({ kind: "addSources", id: one.id }),
+    },
     { label: t("Speed limit…"), icon: "speed-limiter", onSelect: () => ui.openDialog({ kind: "speedLimit", ids }) },
     { separator: true },
     { label: t("Move to folder…"), icon: "folder-open", onSelect: () => void actions.moveToFolder(ids) },

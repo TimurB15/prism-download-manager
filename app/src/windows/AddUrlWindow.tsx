@@ -7,6 +7,8 @@ import { api } from "../lib/api";
 import { t } from "../lib/i18n";
 import { isTorrentLink, looksLikeUrl } from "../lib/present";
 import { hexEncode } from "../lib/route";
+import { checkMirrors, mirrorSources } from "../lib/mirrors";
+import { MirrorList } from "../components/MirrorList";
 import { readClipboardText, win } from "../lib/win";
 
 export default function AddUrlWindow() {
@@ -16,6 +18,8 @@ export default function AddUrlWindow() {
   const [pass, setPass] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [showMirrors, setShowMirrors] = useState(false);
+  const [mirrorText, setMirrorText] = useState("");
 
   useEffect(() => {
     void readClipboardText().then((text) => {
@@ -28,6 +32,9 @@ export default function AddUrlWindow() {
   const model = /^(datasets\/)?[A-Za-z0-9][\w-]*\/[\w.-]+$/.test(url.trim());
   const valid = model || looksLikeUrl(url) || /^ftps?:\/\//i.test(url.trim());
   const torrent = isTorrentLink(url);
+  const mirrorStatus = checkMirrors(url, mirrorText);
+  const mirrors = { valid: mirrorSources(mirrorStatus) };
+  const canMirror = !model && !torrent && /^https?:\/\//i.test(url.trim());
 
   const submit = async () => {
     if (!valid || busy) return;
@@ -36,7 +43,13 @@ export default function AddUrlWindow() {
     try {
       if (model) await api.openWindow("model", hexEncode(url.trim()));
       else if (torrent) await api.openWindow("torrent", hexEncode(url.trim()));
-      else await api.addUrl({ url: url.trim(), username: auth ? user : undefined, password: auth ? pass : undefined });
+      else
+        await api.addUrl({
+          url: url.trim(),
+          username: auth ? user : undefined,
+          password: auth ? pass : undefined,
+          mirrors: canMirror && showMirrors ? mirrors.valid : undefined,
+        });
       await win.close();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -76,6 +89,28 @@ export default function AddUrlWindow() {
             <TextField value={user} onChange={setUser} label={t("User name")} placeholder={t("User name")} icon="user" />
             <TextField value={pass} onChange={setPass} label={t("Password")} placeholder={t("Password")} type="password" icon="key" onEnter={submit} />
           </div>
+        )}
+        {canMirror && (
+          <>
+            <button type="button" className="disclose" aria-expanded={showMirrors} onClick={() => setShowMirrors(!showMirrors)}>
+              <Icon name={showMirrors ? "chevron-down" : "chevron-right"} size={12} strokeWidth={2.2} /> {t("Download from mirrors too")}
+              {mirrors.valid.length > 0 && ` (${mirrors.valid.length})`}
+            </button>
+            {showMirrors && (
+              <div className="field">
+                <textarea
+                  className="textarea"
+                  aria-label={t("Mirrors")}
+                  rows={3}
+                  spellCheck={false}
+                  value={mirrorText}
+                  placeholder={"https://mirror1.example.org/file.iso\nhttps://mirror2.example.org/file.iso"}
+                  onChange={(e) => setMirrorText(e.target.value)}
+                />
+                <MirrorList list={mirrorStatus} />
+              </div>
+            )}
+          </>
         )}
       </div>
       <footer className="dialog__footer">

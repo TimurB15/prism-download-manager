@@ -661,8 +661,14 @@ pub(crate) async fn run(
         // reject URL changes explicitly.
         _ = async {
             while let Some(cmd) = cmd_rx.recv().await {
-                if let Command::ChangeUrl(_, reply) = cmd {
-                    let _ = reply.send(Err(EngineError::Unsupported { message: "changing the address of a stream".into() }));
+                match cmd {
+                    Command::ChangeUrl(_, reply) => {
+                        let _ = reply.send(Err(EngineError::Unsupported { message: "changing the address of a stream".into() }));
+                    }
+                    Command::AddMirrors(_, reply) => {
+                        let _ = reply.send(Err(EngineError::Unsupported { message: "adding sources to a stream".into() }));
+                    }
+                    Command::SetConnections(_) => {}
                 }
             }
             std::future::pending::<()>().await

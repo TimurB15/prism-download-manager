@@ -179,23 +179,43 @@ impl UrlChanger for HttpUrlChanger {
             Ok(())
         })
     }
+
+    fn add_mirrors(&self, urls: Vec<Url>) -> Result<usize, EngineError> {
+        if !self.ctx.validators().ranged {
+            return Err(EngineError::RangeNotSupported);
+        }
+        let added = self.ctx.sources.add_mirrors(urls);
+        let n = added.len();
+        if n > 0 {
+            spawn_mirror_validation(self.ctx.clone(), self.job.clone(), added, true);
+        }
+        Ok(n)
+    }
 }
 
-/// Validates mirrors in the background; valid ones join the rotation.
-fn spawn_mirror_validation(ctx: Arc<HttpCtx>, job: Arc<JobShared>) {
-    let mirrors = ctx.sources.mirror_urls();
+/// Validates mirrors in the background; valid ones join the rotation. With `reshuffle` (mirrors
+/// added mid-download) the connections reopen once a mirror is in, so some of them move to it
+/// at once instead of at their next request.
+fn spawn_mirror_validation(ctx: Arc<HttpCtx>, job: Arc<JobShared>, mirrors: Vec<(usize, Url)>, reshuffle: bool) {
     if mirrors.is_empty() {
         return;
     }
     tokio::spawn(async move {
-        for (i, url) in mirrors.into_iter().enumerate() {
+        for (i, url) in mirrors {
             let check = tokio::select! {
                 r = check_url(&ctx, &url) => r,
                 _ = job.stop.cancelled() => return,
             };
             match check {
+                Ok((_, _, final_url)) if ctx.sources.same_server_as_other(i, &final_url) => {
+                    tracing::info!(%url, %final_url, "mirror skipped: same server as another source");
+                }
                 Ok((total, _, final_url)) if total.is_some() && total == ctx.validators().total => {
                     ctx.sources.validate_mirror(i, Some(final_url));
+                    tracing::info!(%url, "mirror added to the rotation");
+                    if reshuffle {
+                        ctx.source_generation.fetch_add(1, Ordering::AcqRel);
+                    }
                 }
                 Ok(_) => tracing::info!(%url, "mirror rejected: different size"),
                 Err(e) => tracing::info!(%url, error = %e, "mirror rejected"),
@@ -257,7 +277,8 @@ pub(crate) async fn run(
         few_requests: AtomicBool::new(short_lived),
     });
     if ranged {
-        spawn_mirror_validation(setup.ctx.clone(), job.clone());
+        let mirrors = setup.ctx.sources.mirror_urls().into_iter().enumerate().collect();
+        spawn_mirror_validation(setup.ctx.clone(), job.clone(), mirrors, false);
     }
     job.set_state(DownloadState::Downloading);
     let changer = HttpUrlChanger {

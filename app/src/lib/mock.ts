@@ -908,6 +908,21 @@ const commands: Record<string, (args: Record<string, unknown>) => unknown> = {
     const a = args as { name: string; size?: number; mode?: StartMode };
     return newItem(a.name, "magnet:?xt=urn:btih:7a3c1f9e", a.size ?? null, "compressed", { kind: "torrent", ...startStatus(a.mode ?? { type: "now" }) });
   },
+  torrent_status: () => ({ listening: true, port: 52815, incoming: 3, reachable: true }),
+  refresh_trackers: () => {
+    const fetched = ["udp://tracker.opentrackr.org:1337/announce", "udp://open.stealth.si:80/announce", "udp://tracker.torrent.eu.org:451/announce"];
+    settings.connection = { ...settings.connection, torrentTrackersFetched: fetched, torrentTrackersUpdatedAt: Date.now() };
+    emit({ type: "settingsChanged", payload: settings });
+    return fetched.length;
+  },
+  add_mirrors: ({ id, urls }) => {
+    const it = items[String(id)];
+    if (!it) throw new Error("unknown item");
+    const added = (urls as string[]).filter((u) => !it.mirrors.includes(u));
+    it.mirrors = [...it.mirrors, ...added];
+    emit({ type: "itemUpdated", payload: { ...it } });
+    return added.length;
+  },
   update_item: ({ id, patch }) => {
     const it = items[String(id)];
     if (!it) throw new Error("unknown item");

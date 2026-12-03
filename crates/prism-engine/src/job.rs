@@ -23,6 +23,9 @@ use crate::speed::SpeedMeter;
 pub(crate) enum Command {
     SetConnections(u8),
     ChangeUrl(Url, oneshot::Sender<Result<(), EngineError>>),
+    /// More addresses of the same file; replies with how many are new sources (checked in
+    /// the background before they join).
+    AddMirrors(Vec<Url>, oneshot::Sender<Result<usize, EngineError>>),
 }
 
 /// Why a job is being stopped early.
@@ -372,6 +375,19 @@ impl DownloadHandle {
         rx.await.map_err(|_| {
             EngineError::internal("the download stopped before the URL could be changed")
         })?
+    }
+
+    /// Adds mirrors to a running download. Each new server is checked (same size, not a
+    /// server already in use) and then takes part of the connections. Returns how many of
+    /// `urls` were new servers.
+    pub async fn add_mirrors(&self, urls: Vec<Url>) -> Result<usize, EngineError> {
+        let (tx, rx) = oneshot::channel();
+        self.shared
+            .cmd_tx
+            .send(Command::AddMirrors(urls, tx))
+            .map_err(|_| EngineError::internal("the download is not running"))?;
+        rx.await
+            .map_err(|_| EngineError::internal("the download stopped before the mirrors were added"))?
     }
 
     /// Current progress.

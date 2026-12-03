@@ -13,12 +13,36 @@ use librqbit::{
 };
 use std::str::FromStr;
 
+mod incoming;
+
 type ManagedTorrentHandle = Arc<ManagedTorrent>;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+
+/// Whether the session accepts incoming peer connections, and on which port.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TorrentListen {
+    /// Listen for incoming peers at all. Off = outgoing connections only.
+    pub enabled: bool,
+    /// TCP and uTP port (0 = a random free port).
+    pub port: u16,
+    /// Ask the router to forward the port via UPnP.
+    pub upnp: bool,
+}
+
+impl TorrentListen {
+    fn options(self) -> Option<librqbit::ListenerOptions> {
+        self.enabled.then(|| librqbit::ListenerOptions {
+            mode: librqbit::ListenerMode::TcpAndUtp,
+            listen_addr: (std::net::Ipv6Addr::UNSPECIFIED, self.port).into(),
+            enable_upnp_port_forwarding: self.upnp,
+            ..Default::default()
+        })
+    }
+}
 
 /// Where a torrent comes from.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -156,6 +180,22 @@ pub struct TorrentEngine {
     inspected: Mutex<HashMap<String, TorrentMeta>>,
     /// Trackers added to every torrent next to its own (the user's list, #175).
     extra_trackers: Mutex<Vec<String>>,
+    /// A peer has connected to us at least once (the port is reachable from outside).
+    ever_incoming: std::sync::atomic::AtomicBool,
+}
+
+/// Whether peers can reach the torrent session, for the status bar.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct TorrentNetStatus {
+    /// The session accepts incoming peers.
+    pub listening: bool,
+    /// The port it listens on.
+    pub port: Option<u16>,
+    /// Peers connected to us right now (TCP).
+    pub incoming: u32,
+    /// A peer has connected to us since the session started: the port is open.
+    pub reachable: bool,
 }
 
 impl TorrentEngine {
@@ -167,6 +207,8 @@ impl TorrentEngine {
         state_dir: &Path,
         default_output: PathBuf,
         keep: &(dyn Fn(&str) -> bool + Send + Sync),
+        listen: TorrentListen,
+        trackers: &[String],
     ) -> Result<Self> {
         std::fs::create_dir_all(state_dir).context("create torrent state dir")?;
         forget_saved(state_dir, keep);
@@ -176,6 +218,11 @@ impl TorrentEngine {
                 folder: Some(state_dir.to_path_buf()),
             }),
             client_name_and_version: Some(format!("Prism/{}", env!("CARGO_PKG_VERSION"))),
+            listen: listen.options(),
+            // Asked for every torrent's peers, the ones saved from earlier sessions too (new
+            // torrents also get them through `set_extra_trackers`). librqbit leaves them out
+            // for private torrents.
+            trackers: trackers.iter().filter_map(|t| url::Url::parse(t).ok()).collect(),
             ..Default::default()
         };
         Self::with_options(default_output, opts).await
@@ -228,7 +275,23 @@ impl TorrentEngine {
             session,
             inspected: Mutex::new(HashMap::new()),
             extra_trackers: Mutex::new(Vec::new()),
+            ever_incoming: Default::default(),
         })
+    }
+
+    /// Whether peers can reach us: the listening port, and peers connected to it now.
+    pub fn net_status(&self) -> TorrentNetStatus {
+        let port = self.session.listen_addr().map(|a| a.port());
+        let incoming = port.map(incoming::count).unwrap_or(0);
+        if incoming > 0 {
+            self.ever_incoming.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+        TorrentNetStatus {
+            listening: port.is_some(),
+            port,
+            incoming,
+            reachable: self.ever_incoming.load(std::sync::atomic::Ordering::Relaxed),
+        }
     }
 
     /// Trackers to add to the torrents added from now on, next to their own. A private torrent
@@ -426,8 +489,7 @@ impl TorrentEngine {
             .await
     }
 
-    /// Global download limit in bytes/s (0 = unlimited). Upload is limited to the same
-    /// value to keep the link usable while seeding.
+    /// Download and upload limits in bytes/s (0 = unlimited).
     pub fn set_limits(&self, download_bps: u64, upload_bps: u64) {
         let nz = |v: u64| NonZeroU32::new(v.min(u32::MAX as u64) as u32);
         self.session.ratelimits.set_download_bps(nz(download_bps));

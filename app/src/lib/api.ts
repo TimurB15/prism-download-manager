@@ -128,6 +128,16 @@ export interface TorrentMeta {
 
 export type TorrentSource = { type: "url"; value: string } | { type: "file"; value: string };
 
+/** Whether torrent peers can reach us (prism-torrent `TorrentNetStatus`). */
+export interface TorrentNetStatus {
+  listening: boolean;
+  port: number | null;
+  /** Peers connected to us right now. */
+  incoming: number;
+  /** A peer has connected to us since the session started: the port is open. */
+  reachable: boolean;
+}
+
 /** A model (or dataset) on Hugging Face and its files (#29). */
 export type HfKind = "model" | "dataset";
 export interface HfFile {
@@ -182,7 +192,7 @@ export const api = {
   updateSettings: (patch: unknown) => invoke<Settings>("update_settings", { patch }),
   toggleSpeedLimiter: () => invoke<boolean>("toggle_speed_limiter"),
 
-  addUrl: (args: { url: string; referer?: string; username?: string; password?: string; fileName?: string }) =>
+  addUrl: (args: { url: string; referer?: string; username?: string; password?: string; fileName?: string; mirrors?: string[] }) =>
     invoke<CaptureInfo>("add_url", { args }),
   getCapture: (id: string) => invoke<CaptureInfo | null>("get_capture", { id }),
   confirmCapture: (decision: CaptureDecision) => invoke<DownloadItem>("confirm_capture", { decision }),
@@ -263,6 +273,12 @@ export const api = {
   clearStatistics: () => invoke<void>("clear_statistics"),
   redownload: (id: string) => invoke<void>("redownload", { id }),
   updateItem: (id: string, patch: ItemPatch) => invoke<DownloadItem>("update_item", { id, patch }),
+  /** Adds other links to the same file to a download; resolves to how many were new servers. */
+  addMirrors: (id: string, urls: string[]) => invoke<number>("add_mirrors", { id, urls }),
+  /** Whether torrent peers can reach us; null while no torrent runs. */
+  torrentStatus: () => invoke<TorrentNetStatus | null>("torrent_status"),
+  /** Downloads the public tracker list now; resolves to how many trackers it had. */
+  refreshTrackers: () => invoke<number>("refresh_trackers"),
   itemDetails: (id: string) => invoke<ItemDetails | null>("item_details", { id }),
   openItem: (id: string) => invoke<void>("open_item", { id }),
   revealItem: (id: string) => invoke<void>("reveal_item", { id }),
