@@ -15,6 +15,7 @@ anyhow = { workspace = true }
 tracing = { workspace = true }
 bytes = { workspace = true }
 url = { workspace = true }
+reqwest = { workspace = true }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_NetworkManagement_IpHelper", "Win32_Networking_WinSock"] }

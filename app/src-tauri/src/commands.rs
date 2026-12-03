@@ -538,6 +538,11 @@ pub async fn item_details(core: State<'_, Core>, id: String) -> CmdResult<Option
 
 /// Whether torrent peers can reach us (status bar); `null` while no torrent runs.
 #[tauri::command]
+pub async fn add_torrent_sources(core: State<'_, Core>, id: String, urls: Vec<String>) -> CmdResult<Vec<prism_torrent::WebSourceCheck>> {
+    core.add_torrent_sources(&id, &urls).await.map_err(err)
+}
+
+#[tauri::command]
 pub async fn torrent_status(core: State<'_, Core>) -> CmdResult<Option<prism_torrent::TorrentNetStatus>> {
     Ok(core.torrent_net_status())
 }

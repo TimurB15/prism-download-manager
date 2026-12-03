@@ -915,6 +915,16 @@ const commands: Record<string, (args: Record<string, unknown>) => unknown> = {
     emit({ type: "settingsChanged", payload: settings });
     return fetched.length;
   },
+  add_torrent_sources: ({ id, urls }) => {
+    const it = items[String(id)];
+    if (!it) throw new Error("unknown item");
+    const checks = (urls as string[]).map((url, i) =>
+      i % 3 === 2 ? { url, file: null, problem: "It opens a web page, not the file itself" } : { url, file: `fg-0${i + 1}.bin`, problem: null },
+    );
+    it.mirrors = [...it.mirrors, ...checks.filter((c) => c.file).map((c) => c.url)];
+    emit({ type: "itemUpdated", payload: { ...it } });
+    return checks;
+  },
   add_mirrors: ({ id, urls }) => {
     const it = items[String(id)];
     if (!it) throw new Error("unknown item");

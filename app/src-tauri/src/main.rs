@@ -185,6 +185,7 @@ fn main() {
             commands::add_url,
             commands::add_mirrors,
             commands::torrent_status,
+            commands::add_torrent_sources,
             commands::refresh_trackers,
             commands::get_capture,
             commands::confirm_capture,

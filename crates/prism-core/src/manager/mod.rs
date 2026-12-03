@@ -642,6 +642,39 @@ impl Core {
         Ok(added.len())
     }
 
+    /// Adds web links to a torrent's own files as sources (the torrent downloads pieces from
+    /// them too). Every link is checked; the ones that serve one of its files are kept, and used
+    /// right away when the torrent is running.
+    pub async fn add_torrent_sources(&self, id: &str, urls: &[String]) -> Result<Vec<prism_torrent::WebSourceCheck>> {
+        let item = self.item(id).ok_or_else(|| anyhow!("unknown item"))?;
+        if item.kind != ItemKind::Torrent {
+            return Err(anyhow!("not a torrent"));
+        }
+        let hash = jobs::torrent_hash(&item)
+            .ok_or_else(|| anyhow!("Start the torrent once first, so Prism knows its files"))?;
+        let engine = self.torrent_engine().await?;
+        let fresh: Vec<String> = urls
+            .iter()
+            .map(|u| u.trim().to_string())
+            .filter(|u| !u.is_empty() && !item.mirrors.contains(u))
+            .collect();
+        let checks = engine.check_web_sources(&hash, &fresh).await?;
+        let ok: Vec<String> = checks.iter().filter(|c| c.file.is_some()).map(|c| c.url.clone()).collect();
+        if !ok.is_empty() {
+            let all = self
+                .with_item(id, |i| {
+                    i.mirrors.extend(ok.iter().cloned());
+                    i.mirrors.clone()
+                })
+                .unwrap_or_default();
+            let running = self.0.state.lock().jobs.contains_key(id);
+            if running {
+                engine.start_web_sources(&hash, &all).await?;
+            }
+        }
+        Ok(checks)
+    }
+
     // ----- start / pause / delete --------------------------------------------------------------
 
     /// Start items immediately (bypassing queue limits), like IDM's "Resume". With a limit of

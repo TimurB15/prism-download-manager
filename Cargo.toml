@@ -9,6 +9,8 @@ members = [
   "crates/prism-torrent",
   "app/src-tauri",
 ]
+# librqbit with web sources for torrents (vendor/librqbit/src/torrent_state/live/webseed.rs).
+exclude = ["vendor/librqbit"]
 
 [workspace.package]
 version = "1.2.17"
@@ -51,3 +53,6 @@ opt-level = 3
 
 [profile.dev.package."*"]
 opt-level = 2
+
+[patch.crates-io]
+librqbit = { path = "vendor/librqbit" }

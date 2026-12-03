@@ -1702,6 +1702,17 @@ impl TorrentJob {
             }
         };
         *self.hash.lock() = Some(hash.clone());
+        // Web links to the torrent's files (Add sources): pieces come from them too.
+        if !item.mirrors.is_empty() {
+            let (core, hash, urls) = (core.clone(), hash.clone(), item.mirrors.clone());
+            tokio::spawn(async move {
+                if let Some(engine) = core.0.torrent.get()
+                    && let Err(e) = engine.start_web_sources(&hash, &urls).await
+                {
+                    tracing::warn!("torrent web sources: {e:#}");
+                }
+            });
+        }
         let started = Instant::now();
         loop {
             if let Some(p) = engine.progress(&hash) {
@@ -1738,6 +1749,7 @@ impl TorrentJob {
             tokio::select! {
                 _ = tokio::time::sleep(Duration::from_millis(500)) => {}
                 _ = self.stop.cancelled() => {
+                    engine.stop_web_sources(&hash);
                     let _ = engine.pause(&hash).await;
                     return Ok(None);
                 }

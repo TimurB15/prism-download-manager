@@ -4,7 +4,7 @@ import { Modal } from "../../components/Modal";
 import { FileTile } from "../../components/Visuals";
 import { Icon, type IconName } from "../../design/icons";
 import { actions } from "../../lib/actions";
-import { api, type ItemPatch } from "../../lib/api";
+import { api, type ItemPatch, type WebSourceCheck } from "../../lib/api";
 import { formatBytes } from "../../lib/format";
 import { t, tr } from "../../lib/i18n";
 import { CATEGORY_ICON_CHOICES, categoryIcon, displayName } from "../../lib/present";
@@ -485,6 +485,97 @@ function SpeedLimitDialog({ ids, onClose }: { ids: string[] | null; onClose: () 
 /** More links to the same file for a download that's running or paused: each new server takes
  * part of the connections at once (after Prism checks it has the same file size). */
 function AddSourcesDialog({ id, onClose }: { id: string | null; onClose: () => void }) {
+  const kind = useApp((s) => (id ? s.items[id]?.kind : undefined));
+  return kind === "torrent" ? <TorrentSourcesDialog id={id} onClose={onClose} /> : <WebSourcesDialog id={id} onClose={onClose} />;
+}
+
+/** Web links to a torrent's own files: pieces come from them too, next to the peers. */
+function TorrentSourcesDialog({ id, onClose }: { id: string | null; onClose: () => void }) {
+  const item = useApp((s) => (id ? s.items[id] : undefined));
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [checks, setChecks] = useState<WebSourceCheck[] | null>(null);
+  useEffect(() => {
+    setText("");
+    setChecks(null);
+  }, [id]);
+  const existing = item?.mirrors ?? [];
+  const urls = [...new Set(text.split(/\s+/).map((u) => u.trim()).filter((u) => /^https?:\/\//i.test(u) && !existing.includes(u)))];
+  const save = async () => {
+    if (!item || urls.length === 0) return;
+    setBusy(true);
+    const r = await attempt(api.addTorrentSources(item.id, urls), t("The sources could not be added"));
+    setBusy(false);
+    if (!r) return;
+    setChecks(r);
+    setText("");
+    const ok = r.filter((c) => c.file).length;
+    if (ok > 0) {
+      toast(ok === 1 ? t("1 source added") : t("{count} sources added", { count: ok }), {
+        kind: "success",
+        body: t("Pieces of the torrent now come from these links too. Each piece is checked, so a wrong link can't damage the download."),
+      });
+    }
+  };
+  return (
+    <Modal
+      open={!!item}
+      onClose={onClose}
+      width={640}
+      title={t("Add web sources to the torrent")}
+      icon={<Icon name="link" size={18} className="text-accent" />}
+      footer={
+        <>
+          <span className="spacer" />
+          <button type="button" className="btn btn--ghost" onClick={onClose}>
+            {checks ? t("Done") : t("Cancel")}
+          </button>
+          <button type="button" className="btn btn--primary" disabled={busy || urls.length === 0} onClick={save}>
+            {busy ? t("Checking…") : urls.length > 1 ? t("Add {count} sources", { count: urls.length }) : t("Add source")}
+          </button>
+        </>
+      }
+    >
+      <p className="dialog-text">
+        {t("Paste direct links to the files inside this torrent (one per line, any order). Prism matches each link to its file by size and downloads pieces from the links and the peers at once.")}
+      </p>
+      {existing.length > 0 && (
+        <Field label={t("Sources now")}>
+          <ul className="mirrorlist">
+            {existing.map((u) => (
+              <li key={u} className="mirrorlist__item mirrorlist__item--ok">
+                <Icon name="check" size={12} strokeWidth={2.4} />
+                <span className="mirrorlist__url" title={u}>
+                  {u}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </Field>
+      )}
+      <Field label={t("New sources")}>
+        <TextArea value={text} onChange={setText} label={t("New sources")} rows={5} placeholder={"https://server.example.org/files/part-01.bin\nhttps://other.example.org/part-02.bin"} />
+      </Field>
+      {checks && (
+        <Field label={t("Checked")}>
+          <ul className="mirrorlist">
+            {checks.map((c) => (
+              <li key={c.url} className={`mirrorlist__item ${c.file ? "mirrorlist__item--ok" : "mirrorlist__item--skip"}`}>
+                <Icon name={c.file ? "check" : "warning"} size={12} strokeWidth={2.4} />
+                <span className="mirrorlist__url" title={c.url}>
+                  {c.url}
+                </span>
+                <span className="mirrorlist__note">{c.file ?? c.problem}</span>
+              </li>
+            ))}
+          </ul>
+        </Field>
+      )}
+    </Modal>
+  );
+}
+
+function WebSourcesDialog({ id, onClose }: { id: string | null; onClose: () => void }) {
   const item = useApp((s) => (id ? s.items[id] : undefined));
   const [text, setText] = useState("");
   useEffect(() => setText(""), [id]);

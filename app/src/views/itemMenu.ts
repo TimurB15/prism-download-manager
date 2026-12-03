@@ -85,7 +85,7 @@ export function itemMenu(ids: string[]): MenuEntry[] {
     {
       label: t("Add sources (mirrors)…"),
       icon: "link",
-      disabled: !one || done || one.kind !== "http",
+      disabled: !one || done || (one.kind !== "http" && one.kind !== "torrent"),
       onSelect: () => one && ui.openDialog({ kind: "addSources", id: one.id }),
     },
     { label: t("Speed limit…"), icon: "speed-limiter", onSelect: () => ui.openDialog({ kind: "speedLimit", ids }) },

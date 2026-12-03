@@ -128,6 +128,15 @@ export interface TorrentMeta {
 
 export type TorrentSource = { type: "url"; value: string } | { type: "file"; value: string };
 
+/** A web link checked against a torrent's files (prism-torrent `WebSourceCheck`). */
+export interface WebSourceCheck {
+  url: string;
+  /** The torrent file it serves. */
+  file: string | null;
+  /** Why it can't be used. */
+  problem: string | null;
+}
+
 /** Whether torrent peers can reach us (prism-torrent `TorrentNetStatus`). */
 export interface TorrentNetStatus {
   listening: boolean;
@@ -277,6 +286,7 @@ export const api = {
   updateItem: (id: string, patch: ItemPatch) => invoke<DownloadItem>("update_item", { id, patch }),
   /** Adds other links to the same file to a download; resolves to how many were new servers. */
   addMirrors: (id: string, urls: string[]) => invoke<number>("add_mirrors", { id, urls }),
+  addTorrentSources: (id: string, urls: string[]) => invoke<WebSourceCheck[]>("add_torrent_sources", { id, urls }),
   /** Whether torrent peers can reach us; null while no torrent runs. */
   torrentStatus: () => invoke<TorrentNetStatus | null>("torrent_status"),
   /** Downloads the public tracker list now; resolves to how many trackers it had. */

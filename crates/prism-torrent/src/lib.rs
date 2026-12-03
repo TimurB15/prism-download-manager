@@ -15,6 +15,8 @@ use std::str::FromStr;
 
 mod incoming;
 mod upnp;
+mod webseed;
+pub use webseed::WebSourceCheck;
 
 type ManagedTorrentHandle = Arc<ManagedTorrent>;
 use serde::{Deserialize, Serialize};
@@ -189,6 +191,9 @@ pub struct TorrentEngine {
     upnp_mapped: Arc<std::sync::atomic::AtomicBool>,
     /// Keeps the port forwarded; stopped with the session.
     upnp_task: Mutex<Option<tokio::task::JoinHandle<()>>>,
+    /// Torrents downloading from web links too, by info hash.
+    web: Mutex<HashMap<String, webseed::Seeder>>,
+    web_client: reqwest::Client,
 }
 
 /// Whether peers can reach the torrent session, for the status bar.
@@ -294,6 +299,8 @@ impl TorrentEngine {
             ever_incoming: Default::default(),
             upnp_mapped: Default::default(),
             upnp_task: Mutex::new(None),
+            web: Mutex::new(HashMap::new()),
+            web_client: webseed::client(),
         })
     }
 
@@ -489,6 +496,45 @@ impl TorrentEngine {
         peers
     }
 
+    /// What each link is: which of the torrent's files it serves, or why it can't be used.
+    pub async fn check_web_sources(&self, info_hash: &str, urls: &[String]) -> Result<Vec<WebSourceCheck>> {
+        let meta = self.meta(info_hash).context("the torrent's files aren't known yet")?;
+        let mut out = Vec::new();
+        for u in urls {
+            out.push(webseed::check(&self.web_client, &meta.files, u.trim()).await.0);
+        }
+        Ok(out)
+    }
+
+    /// Downloads the torrent from `urls` (links to its files) too, next to its peers, replacing
+    /// the links it had. Links that don't match one of its files are left out.
+    pub async fn start_web_sources(&self, info_hash: &str, urls: &[String]) -> Result<Vec<WebSourceCheck>> {
+        let handle = self.handle(info_hash).context("unknown torrent")?;
+        let meta = meta_from_handle(&handle).context("the torrent's files aren't known yet")?;
+        let mut checks = Vec::new();
+        let mut links = Vec::new();
+        for u in urls {
+            let (check, file) = webseed::check(&self.web_client, &meta.files, u.trim()).await;
+            if let (Some(file), Ok(url)) = (file, url::Url::parse(u.trim())) {
+                links.push((file, url));
+            }
+            checks.push(check);
+        }
+        let mut web = self.web.lock().unwrap();
+        if links.is_empty() {
+            web.remove(info_hash);
+        } else {
+            tracing::info!(links = links.len(), "torrent: downloading from web links too");
+            web.insert(info_hash.to_string(), webseed::spawn(handle, links, self.web_client.clone()));
+        }
+        Ok(checks)
+    }
+
+    /// Stops downloading the torrent from web links.
+    pub fn stop_web_sources(&self, info_hash: &str) {
+        self.web.lock().unwrap().remove(info_hash);
+    }
+
     pub async fn pause(&self, info_hash: &str) -> Result<()> {
         let handle = self.handle(info_hash).context("unknown torrent")?;
         self.session.pause(&handle).await
@@ -502,6 +548,7 @@ impl TorrentEngine {
     /// Stop managing a torrent, optionally deleting its files. Without deleting, its files are
     /// closed and stay where they are, and the session no longer remembers it.
     pub async fn remove(&self, info_hash: &str, delete_files: bool) -> Result<()> {
+        self.stop_web_sources(info_hash);
         let id = librqbit::dht::Id20::from_str(info_hash)?;
         self.session
             .delete(TorrentIdOrHash::Hash(id), delete_files)
@@ -516,6 +563,7 @@ impl TorrentEngine {
     }
 
     pub async fn shutdown(&self) {
+        self.web.lock().unwrap().clear();
         if let Some(task) = self.upnp_task.lock().unwrap().take() {
             task.abort();
         }
