@@ -542,6 +542,11 @@ impl TorrentEngine {
 
     pub async fn resume(&self, info_hash: &str) -> Result<()> {
         let handle = self.handle(info_hash).context("unknown torrent")?;
+        // The session starts the torrents it saved as running by itself (Prism quit while
+        // they downloaded): one that is already running is resumed.
+        if handle.live().is_some() {
+            return Ok(());
+        }
         self.session.unpause(&handle).await
     }
 
